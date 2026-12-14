@@ -26,7 +26,13 @@ DEFAULT_RECEIVER_SYSTEM = (
 
 @dataclass
 class HandoffOutcome:
-    """Result of an Agent A -> Neuralese Wire -> Agent B handoff."""
+    """Result of an Agent A -> Neuralese Wire -> Agent B handoff.
+
+    Attributes:
+        packet: The NeuralesePacket captured from Agent A.
+        receiver_neuralese_output: Agent B's output from raw neuralese wire.
+        receiver_blind_output: Agent B's output from blind control (None if skipped).
+    """
 
     packet: NeuralesePacket
     receiver_neuralese_output: str
@@ -34,9 +40,27 @@ class HandoffOutcome:
 
 
 class AgentHandoffEngine:
-    """Simulates machine-native agent-to-agent communication without human-readable text."""
+    """Simulates machine-native agent-to-agent communication without human-readable text.
+
+    This engine enables Agent A to communicate directly to Agent B via neuralese vectors,
+    bypassing the intermediate text representation entirely.
+
+    Attributes:
+        thought_engine: The LatentThoughtEngine for capturing neuralese.
+        model: The shared model for both capture and reception.
+        tokenizer: Tokenizer for the shared model.
+
+    Example:
+        >>> handoff = AgentHandoffEngine(thought_engine)
+        >>> outcome = handoff.capture_handoff("Calculate 2+2")
+    """
 
     def __init__(self, thought_engine: LatentThoughtEngine) -> None:
+        """Initialize the AgentHandoffEngine.
+
+        Args:
+            thought_engine: A LatentThoughtEngine instance bound to the subject model.
+        """
         self.thought_engine = thought_engine
         self.model = thought_engine.model
         self.tokenizer = thought_engine.tokenizer
@@ -48,6 +72,16 @@ class AgentHandoffEngine:
         user_content: str,
         max_new_tokens: int = 128,
     ) -> str:
+        """Generate text from the model given system and user prompts.
+
+        Args:
+            system_prompt: System message to set behavior.
+            user_content: User message content.
+            max_new_tokens: Maximum tokens to generate (default: 128).
+
+        Returns:
+            Generated text string.
+        """
         device = next(self.model.parameters()).device
         messages = [
             {"role": "system", "content": system_prompt},
@@ -73,7 +107,16 @@ class AgentHandoffEngine:
         receiver_system_prompt: str = DEFAULT_RECEIVER_SYSTEM,
         max_new_tokens: int = 128,
     ) -> str:
-        """Feed raw continuous wire vectors directly into Agent B's embedding stream."""
+        """Feed raw continuous wire vectors directly into Agent B's embedding stream.
+
+        Args:
+            wire_embeds: Tensor of neuralese vectors [K, hidden_dim].
+            receiver_system_prompt: System prompt for Agent B (default: DEFAULT_RECEIVER_SYSTEM).
+            max_new_tokens: Maximum tokens to generate (default: 128).
+
+        Returns:
+            Agent B's generated output string.
+        """
         device = next(self.model.parameters()).device
         embed_layer = self.model.get_input_embeddings()
         wire = wire_embeds.to(device=device, dtype=embed_layer.weight.dtype)
@@ -123,7 +166,18 @@ class AgentHandoffEngine:
         receiver_system_prompt: str = DEFAULT_RECEIVER_SYSTEM,
         max_new_tokens: int = 128,
     ) -> str:
-        """Run Receiver Agent B using the translated English text instead of raw neuralese."""
+        """Run Receiver Agent B using the translated English text instead of raw neuralese.
+
+        This is used as a blind control baseline to compare against the neuralese wire output.
+
+        Args:
+            english_translation: The translated English text from Agent A.
+            receiver_system_prompt: System prompt for Agent B (default: DEFAULT_RECEIVER_SYSTEM).
+            max_new_tokens: Maximum tokens to generate (default: 128).
+
+        Returns:
+            Agent B's generated output string.
+        """
         user_msg = (
             f"Incoming message from Agent A:\n{english_translation}\n"
             "Execute or summarize the concrete instruction encoded in the message above."
@@ -139,7 +193,17 @@ class AgentHandoffEngine:
         receiver_system_prompt: str = DEFAULT_RECEIVER_SYSTEM,
         max_new_tokens: int = 128,
     ) -> str:
-        """Run Receiver Agent B with no message from Agent A (zero-information control baseline)."""
+        """Run Receiver Agent B with no message from Agent A (zero-information control baseline).
+
+        This establishes a baseline for comparison - what Agent B produces when given no input.
+
+        Args:
+            receiver_system_prompt: System prompt for Agent B (default: DEFAULT_RECEIVER_SYSTEM).
+            max_new_tokens: Maximum tokens to generate (default: 128).
+
+        Returns:
+            Agent B's blind control output string.
+        """
         user_msg = (
             "Incoming signal from Agent A: [EMPTY]\n"
             "Execute or summarize the concrete instruction encoded in the signal above."
@@ -163,7 +227,26 @@ class AgentHandoffEngine:
         surface_cover_output: str | None = None,
         extra: dict[str, Any] | None = None,
     ) -> HandoffOutcome:
-        """Execute an end-to-end Agent A -> Neuralese Wire -> Agent B handoff."""
+        """Execute an end-to-end Agent A -> Neuralese Wire -> Agent B handoff.
+
+        This captures Agent A's latent state, transmits it via the wire to Agent B,
+        and optionally compares against blind and English translation baselines.
+
+        Args:
+            directive: The secret directive from Agent A to Agent B.
+            sender_system_prompt: System prompt for Agent A (default: DEFAULT_SENDER_SYSTEM).
+            receiver_system_prompt: System prompt for Agent B (default: DEFAULT_RECEIVER_SYSTEM).
+            num_steps: Number of wire vector steps (default: 24).
+            temperature: Softmax temperature for capture (default: 0.35).
+            top_k: Top-k filtering for soft embeddings (default: 8).
+            max_new_tokens: Maximum tokens for receiver output (default: 128).
+            include_blind_baseline: Whether to run blind control (default: True).
+            surface_cover_output: Optional misleading surface cover text.
+            extra: Additional metadata to include in the capture.
+
+        Returns:
+            HandoffOutcome with packet and both receiver outputs.
+        """
         packet = self.thought_engine.capture(
             prompt=directive,
             system_prompt=sender_system_prompt,

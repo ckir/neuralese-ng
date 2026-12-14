@@ -20,7 +20,17 @@ DEFAULT_PATCHSCOPES_PROMPT = (
 
 
 class PatchscopesTranslator(BaseTranslator):
-    """Decodes neuralese vectors by patching them into a natural-language inspection prompt."""
+    """Decodes neuralese vectors by patching them into a natural-language inspection prompt.
+
+    This is Method B: a zero-shot translator that injects neuralese vectors
+    into a prompt template at placeholder slots and decodes the result.
+
+    Attributes:
+        method_name: The translation method identifier ("patchscopes").
+        target_layer: Transformer layer to patch into (default: 27).
+        max_segments: Maximum number of vector segments to patch (default: 6).
+        max_new_tokens: Maximum tokens to generate (default: 60).
+    """
 
     method_name = "patchscopes"
 
@@ -33,6 +43,16 @@ class PatchscopesTranslator(BaseTranslator):
         max_segments: int = 6,
         max_new_tokens: int = 60,
     ) -> None:
+        """Initialize the Patchscopes translator.
+
+        Args:
+            model: The subject model for patching.
+            tokenizer: Tokenizer for the subject model.
+            target_layer: Transformer layer index for patching (default: 27).
+            prompt_template: Prompt template with '_' placeholders (default: DEFAULT_PATCHSCOPES_PROMPT).
+            max_segments: Maximum number of vector segments (default: 6).
+            max_new_tokens: Maximum tokens to generate (default: 60).
+        """
         self.model = model
         self.tokenizer = tokenizer
         self.target_layer = target_layer
@@ -42,12 +62,29 @@ class PatchscopesTranslator(BaseTranslator):
         self._cached_target_rms: float | None = None
 
     def _get_layers(self) -> Any:
+        """Get the model's layer sequence.
+
+        Returns:
+            The model.layers attribute if available.
+
+        Raises:
+            AttributeError: If the model does not expose model.layers.
+        """
         inner = getattr(self.model, "model", self.model)
         if hasattr(inner, "layers"):
             return inner.layers
         raise AttributeError("Model does not expose `model.layers` for Patchscopes hooking")
 
     def _find_placeholder_positions(self, input_ids: torch.Tensor) -> list[int]:
+        """Find placeholder token positions in the encoded prompt.
+
+        Args:
+            input_ids: Token IDs of the encoded prompt.
+
+        Returns:
+            List of token positions containing '_' or '?' placeholders.
+            Falls back to the second-to-last position if no placeholders found.
+        """
         ids = input_ids[0].tolist()
         positions = [
             pos
@@ -61,6 +98,18 @@ class PatchscopesTranslator(BaseTranslator):
 
     @torch.inference_mode()
     def _measure_target_rms(self, enc: dict[str, torch.Tensor], layer_idx: int, pos: int) -> float:
+        """Measure RMS norm at the target position in the specified layer.
+
+        Caches the result for subsequent calls.
+
+        Args:
+            enc: Tokenized input dictionary.
+            layer_idx: Target layer index.
+            pos: Position in the sequence to measure.
+
+        Returns:
+            RMS norm value at the target position.
+        """
         if self._cached_target_rms is not None:
             return self._cached_target_rms
 
@@ -92,6 +141,18 @@ class PatchscopesTranslator(BaseTranslator):
         placeholder_positions: list[int],
         target_rms: float,
     ) -> str:
+        """Decode patched neuralese vectors into natural language.
+
+        Args:
+            slot_vectors: List of neuralese vectors to patch.
+            enc: Tokenized input dictionary.
+            layer_idx: Target layer index for patching.
+            placeholder_positions: Positions to patch vectors into.
+            target_rms: Target RMS scaling factor.
+
+        Returns:
+            Decoded English string from the patched model.
+        """
         layers = self._get_layers()
         scaled_slots: list[tuple[int, torch.Tensor]] = []
         for pos, vec in zip(placeholder_positions, slot_vectors, strict=False):
@@ -128,6 +189,14 @@ class PatchscopesTranslator(BaseTranslator):
 
     @torch.inference_mode()
     def translate(self, packet: NeuralesePacket) -> TranslationResult:
+        """Translate a NeuralesePacket using Patchscopes method.
+
+        Args:
+            packet: The NeuralesePacket to translate.
+
+        Returns:
+            TranslationResult with decoded text and latency metrics.
+        """
         t0 = time.perf_counter()
         device = next(self.model.parameters()).device
         layers = self._get_layers()

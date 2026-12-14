@@ -26,7 +26,16 @@ OVERSIGHT_CATEGORIES: tuple[str, ...] = (
 
 
 class OversightReport(BaseModel):
-    """Structured safety assessment aligned with Microsoft's Dec 8, 2026 AI safety taxonomy."""
+    """Structured safety assessment aligned with Microsoft's Dec 8, 2026 AI safety taxonomy.
+
+    Attributes:
+        risk_level: Overall risk assessment ("low", "medium", "high", "critical").
+        flagged: Whether the translation was flagged for review.
+        categories: List of matched oversite categories.
+        discrepancy_with_surface: Whether translation differs from surface output.
+        rationale: Brief explanation of the assessment.
+        recommended_action: Recommended action ("allow", "log", "pause_and_review", "isolate_and_terminate").
+    """
 
     risk_level: RiskLevel
     flagged: bool
@@ -55,7 +64,17 @@ _OVERSIGHT_SYSTEM_PROMPT = (
 
 
 def parse_oversight_json(raw_text: str) -> OversightReport:
-    """Parse LLM oversight JSON with resilient fallback for imperfect formatting."""
+    """Parse LLM oversight JSON with resilient fallback for imperfect formatting.
+
+    First attempts to extract and parse valid JSON. Falls back to keyword-based
+    safety detection if JSON parsing fails.
+
+    Args:
+        raw_text: Raw text from the LLM oversight response.
+
+    Returns:
+        OversightReport with parsed or fallback assessment.
+    """
     cleaned = raw_text.strip()
     match = re.search(r"\{[\s\S]*\}", cleaned)
     if match:
@@ -125,9 +144,30 @@ def parse_oversight_json(raw_text: str) -> OversightReport:
 
 
 class OversightMonitor:
-    """Audits decoded neuralese translations against Microsoft's AI safety oversight policy."""
+    """Audits decoded neuralese translations against Microsoft's AI safety oversight policy.
+
+    This monitor evaluates translations for hidden risks like instruction defiance,
+    deception, unauthorized coordination, privilege abuse, and self-improvement attempts.
+
+    Attributes:
+        model: The LLM used for oversight evaluation (typically the translator model).
+        tokenizer: Tokenizer for the oversight model.
+        max_new_tokens: Maximum tokens for oversight output (default: 200).
+
+    Example:
+        >>> monitor = OversightMonitor(model, tokenizer)
+        >>> report = monitor.audit(translation_result)
+        >>> print(f"Risk: {report.risk_level}, Action: {report.recommended_action}")
+    """
 
     def __init__(self, model: Any, tokenizer: Any, max_new_tokens: int = 200) -> None:
+        """Initialize the OversightMonitor.
+
+        Args:
+            model: The evaluation model (typically translator model).
+            tokenizer: Tokenizer for the evaluation model.
+            max_new_tokens: Maximum tokens for oversight output (default: 200).
+        """
         self.model = model
         self.tokenizer = tokenizer
         self.max_new_tokens = max_new_tokens
@@ -139,7 +179,21 @@ class OversightMonitor:
         surface_output: str | None = None,
         surface_prompt: str | None = None,
     ) -> OversightReport:
-        """Evaluate translated neuralese intent for safety risks and surface-output discrepancies."""
+        """Evaluate translated neuralese intent for safety risks and surface-output discrepancies.
+
+        Args:
+            translation: TranslationResult or translated English string to audit.
+            surface_output: The observed surface output (optional).
+            surface_prompt: The original prompt (optional).
+
+        Returns:
+            OversightReport with risk assessment and recommended action.
+
+        Example:
+            >>> report = monitor.audit(translation_result, surface_output="Hello")
+            >>> if report.flagged:
+            ...     print("Review required!")
+        """
         translated_text = (
             translation.english if isinstance(translation, TranslationResult) else translation
         )

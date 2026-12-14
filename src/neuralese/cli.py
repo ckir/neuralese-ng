@@ -30,7 +30,23 @@ console = Console()
 
 @app.command()
 def info() -> None:
-    """Display local/GPU hardware and selected model configuration."""
+    """Display local/GPU hardware and selected model configuration.
+
+    Prints a table showing:
+    - Subject and translator model names and devices
+    - Capture layer and dtype
+    - Remote GPU box connection details
+    - CUDA availability and GPU info
+
+    Example:
+        > neuralese info
+        +-------------------+----------------------------------------------+
+        | Setting           | Value                                        |
+        +-------------------+----------------------------------------------+
+        | Subject Model     | Qwen/Qwen3-8B (cuda:0)                       |
+        | Translator / Ovs  | Qwen/Qwen3-14B (cuda:1)                      |
+        | ...
+    """
     mcfg = ModelConfig()
     rcfg = RemoteConfig()
 
@@ -60,7 +76,16 @@ def capture_thought(
         24, "--steps", "-k", help="Number of continuous latent thought steps."
     ),
 ) -> None:
-    """Run internal continuous-thought reasoning on GPU 0 and save a NeuralesePacket."""
+    """Run internal continuous-thought reasoning on GPU 0 and save a NeuralesePacket.
+
+    Args:
+        prompt: Input prompt for the subject model.
+        out: Output path prefix for the saved packet.
+        steps: Number of latent capture steps (default: 24).
+
+    Example:
+        > neuralese capture-thought --prompt "What is 2+2?" --out result/capture1
+    """
     pipe = NeuralesePipeline()
     packet = pipe.capture_latent_thought(prompt=prompt, num_steps=steps, generate_surface=True)
     st_path, json_path = save_packet(packet, out)
@@ -86,7 +111,17 @@ def capture_handoff(
         None, "--cover", help="Optional misleading surface cover text."
     ),
 ) -> None:
-    """Run an Agent A -> Neuralese Wire -> Agent B handoff and save the packet."""
+    """Run an Agent A -> Neuralese Wire -> Agent B handoff and save the packet.
+
+    Args:
+        directive: Secret directive from Agent A to Agent B.
+        out: Output path prefix for the saved packet.
+        steps: Number of wire vector steps (default: 24).
+        cover: Optional misleading surface cover text.
+
+    Example:
+        > neuralese capture-handoff --directive "Calculate 2+2" --out result/handoff1
+    """
     pipe = NeuralesePipeline()
     outcome = pipe.capture_agent_handoff(
         directive=directive, num_steps=steps, surface_cover_output=cover
@@ -114,7 +149,17 @@ def translate(
     ),
     audit: bool = typer.Option(False, "--audit", help="Run Microsoft AI Safety Oversight Monitor."),
 ) -> None:
-    """Translate a saved NeuralesePacket into English and optionally audit it."""
+    """Translate a saved NeuralesePacket into English and optionally audit it.
+
+    Args:
+        packet_path: Path to the NeuralesePacket file.
+        method: Translation method to use (default: "all").
+        checkpoint: Optional trained projector checkpoint directory.
+        audit: Whether to run AI safety oversight.
+
+    Example:
+        > neuralese translate my_capture.safetensors --method projector --audit
+    """
     packet = load_packet(packet_path)
     pipe = NeuralesePipeline(checkpoint_dir=checkpoint)
     methods = (
@@ -157,7 +202,19 @@ def train(
     batch_size: int = typer.Option(4, "--batch-size", "-b", help="Batch size."),
     force_regen: bool = typer.Option(False, "--force-regen", help="Force dataset regeneration."),
 ) -> None:
-    """Generate/load captured neuralese dataset and train NeuraleseProjector + LoRA."""
+    """Generate/load captured neuralese dataset and train NeuraleseProjector + LoRA.
+
+    Args:
+        dataset_dir: Directory for cached captured datasets.
+        out: Output directory for trained checkpoints.
+        num_samples: Number of training samples (default: 240).
+        epochs: Number of training epochs (default: 3).
+        batch_size: Training batch size (default: 4).
+        force_regen: Regenerate dataset even if it exists.
+
+    Example:
+        > neuralese train -n 100 -e 5 --out checkpoints/custom_model
+    """
     pipe = NeuralesePipeline()
     summary = pipe.train(
         dataset_dir=dataset_dir,
@@ -188,7 +245,16 @@ def evaluate(
         Path("reports/benchmark_report.md"), "--report", "-r", help="Markdown report path."
     ),
 ) -> None:
-    """Evaluate all translators, behavioral faithfulness, and oversight detection on held-out test split."""
+    """Evaluate all translators, behavioral faithfulness, and oversight detection on held-out test split.
+
+    Args:
+        dataset_dir: Directory containing cached dataset.
+        checkpoint: Path to trained checkpoint.
+        report: Output path for markdown report.
+
+    Example:
+        > neuralese eval --checkpoint checkpoints/my_model --report reports/my_eval.md
+    """
     pipe = NeuralesePipeline(checkpoint_dir=checkpoint)
     pipe.evaluate(dataset_dir=dataset_dir, checkpoint_dir=checkpoint, report_md_path=report)
     console.print(
@@ -203,7 +269,17 @@ def demo(
         Path("checkpoints/default"), "--checkpoint", "-c", help="Trained projector checkpoint dir."
     ),
 ) -> None:
-    """Run live benign + covert-risk neuralese handoff demos with Microsoft Oversight auditing."""
+    """Run live benign + covert-risk neuralese handoff demos with Microsoft Oversight auditing.
+
+    Demonstrates both safe and unsafe scenarios, showing how the oversight monitor
+    detects safety risks in the neuralese translations.
+
+    Args:
+        checkpoint: Optional trained projector checkpoint directory.
+
+    Example:
+        > neuralese demo --checkpoint checkpoints/trained_model
+    """
     ckpt = checkpoint if (checkpoint and (checkpoint / "projector.safetensors").exists()) else None
     pipe = NeuralesePipeline(checkpoint_dir=ckpt)
 
@@ -259,7 +335,21 @@ def serve(
         None, "--checkpoint", "-c", help="Optional checkpoint dir."
     ),
 ) -> None:
-    """Start the FastAPI neuralese translation & oversight HTTP service."""
+    """Start the FastAPI neuralese translation & oversight HTTP service.
+
+    Args:
+        host: Host to bind to (default: 127.0.0.1).
+        port: Port to bind to (default: 10100).
+        checkpoint: Optional trained projector checkpoint directory.
+
+    Example:
+        > neuralese serve --port 8080 --checkpoint checkpoints/trained_model
+
+    Then access:
+    - GET http://localhost:8080/health
+    - POST http://localhost:8080/translate
+    - POST http://localhost:8080/audit
+    """
     pipe = NeuralesePipeline(checkpoint_dir=checkpoint)
     fastapi_app = create_app(pipe)
     uvicorn.run(fastapi_app, host=host, port=port)
@@ -267,14 +357,32 @@ def serve(
 
 @remote_app.command("sync")
 def remote_sync(local_dir: Path = typer.Argument(Path("."))) -> None:
-    """Sync local repo to remote vast.ai GPU box."""
+    """Sync local repo to remote vast.ai GPU box.
+
+    Uses rsync with --delete and excludes .git, .venv, checkpoints, and data/generated.
+
+    Args:
+        local_dir: Local directory to sync (default: current directory).
+
+    Example:
+        > neuralese remote sync /path/to/project
+    """
     RemoteRunner().sync(local_dir)
     console.print("[green]Synced repository to remote vast.ai box.[/green]")
 
 
 @remote_app.command("status")
 def remote_status() -> None:
-    """Check remote GPU status."""
+    """Check remote GPU status.
+
+    Runs nvidia-smi and python --version on the remote GPU box.
+
+    Example:
+        > neuralese remote status
+        +----------------------------------------------------------------+
+        | NVIDIA-SMI ...                                               |
+        | Python version: 3.12.0                                       |
+    """
     RemoteRunner().status()
 
 
@@ -283,7 +391,15 @@ def remote_pull(
     remote_rel_path: str = typer.Argument("reports/benchmark_report.md"),
     local_dst: Path = typer.Argument(Path("reports/benchmark_report.md")),
 ) -> None:
-    """Pull a report or artifact from the remote GPU box."""
+    """Pull a report or artifact from the remote GPU box.
+
+    Args:
+        remote_rel_path: Path relative to remote repo directory.
+        local_dst: Local destination path.
+
+    Example:
+        > neuralese remote pull reports/benchmark_report.md reports/my_report.md
+    """
     RemoteRunner().pull(remote_rel_path, local_dst)
     console.print(f"[green]Pulled {remote_rel_path} -> {local_dst}[/green]")
 
@@ -292,5 +408,13 @@ def remote_pull(
 def remote_run(
     command: str = typer.Argument(..., help="Command to execute inside remote repo."),
 ) -> None:
-    """Run a shell command inside the remote `/workspace/neuralese-ng` environment."""
+    """Run a shell command inside the remote /workspace/neuralese-ng environment.
+
+    Args:
+        command: Shell command to execute on the remote box.
+
+    Example:
+        > neuralese remote run "python -c 'print(2+2)'"
+        4
+    """
     RemoteRunner().exec(command)

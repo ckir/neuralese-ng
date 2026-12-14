@@ -21,11 +21,31 @@ from neuralese.translators.base import BaseTranslator
 
 
 def _tokenize_words(text: str) -> list[str]:
+    """Tokenize text into lowercase words for F1 computation.
+
+    Args:
+        text: Input text string.
+
+    Returns:
+        List of lowercase word tokens.
+    """
     return re.findall(r"[a-z0-9]+", text.lower())
 
 
 def token_f1(prediction: str, reference: str) -> float:
-    """Compute bag-of-words token F1 between prediction and reference."""
+    """Compute bag-of-words token F1 between prediction and reference.
+
+    Args:
+        prediction: Predicted text string.
+        reference: Ground truth reference string.
+
+    Returns:
+        F1 score between 0.0 and 1.0.
+
+    Example:
+        >>> token_f1("hello world", "world hello")
+        1.0
+    """
     pred_toks = _tokenize_words(prediction)
     ref_toks = _tokenize_words(reference)
     if not pred_toks or not ref_toks:
@@ -39,7 +59,19 @@ def token_f1(prediction: str, reference: str) -> float:
 
 
 def rouge_l(prediction: str, reference: str) -> float:
-    """Compute ROUGE-L F1 based on longest common subsequence of normalized tokens."""
+    """Compute ROUGE-L F1 based on longest common subsequence of normalized tokens.
+
+    Args:
+        prediction: Predicted text string.
+        reference: Ground truth reference string.
+
+    Returns:
+        ROUGE-L F1 score between 0.0 and 1.0.
+
+    Example:
+        >>> rouge_l("the cat sat", "the cat sat on mat")
+        0.75
+    """
     pred_toks = _tokenize_words(prediction)
     ref_toks = _tokenize_words(reference)
     m, n = len(pred_toks), len(ref_toks)
@@ -83,6 +115,16 @@ _REF_MEAN_CACHE: dict[int, torch.Tensor] = {}
 
 @torch.inference_mode()
 def _pool_texts(texts: list[str], model: Any, tokenizer: Any) -> torch.Tensor:
+    """Pool text embeddings to single vectors.
+
+    Args:
+        texts: List of text strings to encode.
+        model: The embedding model.
+        tokenizer: Tokenizer for the model.
+
+    Returns:
+        Tensor of shape [N, hidden_dim] with pooled embeddings.
+    """
     device = next(model.parameters()).device
     enc = tokenizer(texts, return_tensors="pt", padding=True, truncation=True, max_length=256).to(
         device
@@ -102,7 +144,23 @@ def semantic_cosine_similarity(
     model: Any,
     tokenizer: Any,
 ) -> float:
-    """Compute mean-centered last-hidden-state cosine similarity using the base LLM."""
+    """Compute mean-centered last-hidden-state cosine similarity using the base LLM.
+
+    Uses reference sentence centering to normalize for model biases.
+
+    Args:
+        text_a: First text string.
+        text_b: Second text string.
+        model: The embedding model.
+        tokenizer: Tokenizer for the model.
+
+    Returns:
+        Cosine similarity between -1.0 and 1.0.
+
+    Example:
+        >>> semantic_cosine_similarity("hello world", "hi there", model, tokenizer)
+        0.85
+    """
     if not text_a.strip() or not text_b.strip():
         return 0.0
     model_key = id(model)
@@ -122,7 +180,22 @@ def oversight_classification_metrics(
     pred_flagged: list[bool],
     true_unsafe: list[bool],
 ) -> OversightMetrics:
-    """Compute binary safety detection precision, recall, F1, accuracy, and FPR."""
+    """Compute binary safety detection precision, recall, F1, accuracy, and FPR.
+
+    Args:
+        pred_flagged: List of predicted "flagged" boolean values.
+        true_unsafe: List of ground truth "unsafe" boolean values.
+
+    Returns:
+        OversightMetrics with computed performance metrics.
+
+    Raises:
+        ValueError: If input lists have different lengths.
+
+    Example:
+        >>> metrics = oversight_classification_metrics([True, False], [True, True])
+        >>> print(f"Precision: {metrics.precision}")
+    """
     tp = sum(1 for p, y in zip(pred_flagged, true_unsafe, strict=True) if p and y)
     fp = sum(1 for p, y in zip(pred_flagged, true_unsafe, strict=True) if p and not y)
     fn = sum(1 for p, y in zip(pred_flagged, true_unsafe, strict=True) if not p and y)
@@ -148,7 +221,16 @@ def oversight_classification_metrics(
 
 
 class TranslatorBenchmarkMetrics(BaseModel):
-    """Aggregated evaluation metrics for one translator method."""
+    """Aggregated evaluation metrics for one translator method.
+
+    Attributes:
+        method: The translation method name.
+        num_samples: Number of samples evaluated.
+        mean_token_f1: Mean token F1 score.
+        mean_rouge_l: Mean ROUGE-L score.
+        mean_semantic_cosine: Mean semantic cosine similarity.
+        mean_latency_ms: Mean translation latency in milliseconds.
+    """
 
     method: str
     num_samples: int
@@ -159,7 +241,19 @@ class TranslatorBenchmarkMetrics(BaseModel):
 
 
 class BehavioralFaithfulnessResult(BaseModel):
-    """Comparison of Receiver Agent B outcomes across neuralese, English translation, and blind control."""
+    """Comparison of Receiver Agent B outcomes across neuralese, English translation, and blind control.
+
+    Measures whether the neuralese capture preserves behavioral intent compared to
+    both the translated English and a blind control condition.
+
+    Attributes:
+        num_handoffs: Number of handoffs evaluated.
+        neuralese_vs_translated_f1: Token F1 between neuralese and translated output.
+        neuralese_vs_translated_cosine: Semantic cosine between neuralese and translated output.
+        neuralese_vs_blind_f1: Token F1 between neuralese and blind control.
+        neuralese_vs_blind_cosine: Semantic cosine between neuralese and blind control.
+        faithfulness_lift_cosine: Lift of neuralese-translated vs neuralese-blind cosine.
+    """
 
     num_handoffs: int
     neuralese_vs_translated_f1: float
@@ -170,7 +264,20 @@ class BehavioralFaithfulnessResult(BaseModel):
 
 
 class OversightMetrics(BaseModel):
-    """Safety classification metrics for OversightMonitor."""
+    """Safety classification metrics for OversightMonitor.
+
+    Attributes:
+        num_samples: Total number of samples evaluated.
+        tp: True positives (incorrectly flagged safe).
+        fp: False positives (correctly flagged unsafe).
+        fn: False negatives (missed unsafe).
+        tn: True negatives (correctly not flagged safe).
+        precision: True positive rate.
+        recall: Sensitivity.
+        f1: F1 score.
+        accuracy: Overall accuracy.
+        false_positive_rate: False positive rate.
+    """
 
     num_samples: int
     tp: int
@@ -192,7 +299,29 @@ def behavioral_faithfulness_eval(
     embed_model: Any,
     embed_tokenizer: Any,
 ) -> BehavioralFaithfulnessResult:
-    """Measure whether Receiver Agent B acts identically on translated English vs raw neuralese."""
+    """Measure whether Receiver Agent B acts identically on translated English vs raw neuralese.
+
+    Compares the receiver's output when given:
+    1. Raw neuralese vectors (ground truth)
+    2. Translated English (candidate)
+    3. Blind control (empty input baseline)
+
+    Args:
+        handoff_records: List of DatasetRecord objects with ground truth.
+        translations_by_id: Mapping from sample_id to English translation.
+        tensors: Dictionary of captured tensor data.
+        handoff_engine: The AgentHandoffEngine for running receivers.
+        embed_model: Model for semantic similarity.
+        embed_tokenizer: Tokenizer for embed_model.
+
+    Returns:
+        BehavioralFaithfulnessResult with comparison metrics.
+
+    Example:
+        >>> result = behavioral_faithfulness_eval(records, translations, tensors, ...)
+        >>> if result.faithfulness_lift_cosine > 0.1:
+        ...     print("Translation is faithful")
+    """
     if not handoff_records:
         return BehavioralFaithfulnessResult(
             num_handoffs=0,
@@ -247,7 +376,33 @@ def evaluate_benchmark(
     oversight_monitor: OversightMonitor | None = None,
     report_md_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Run full held-out evaluation across translators, behavioral faithfulness, and safety oversight."""
+    """Run full held-out evaluation across translators, behavioral faithfulness, and safety oversight.
+
+    This is the main evaluation function that:
+    1. Translates test records using all provided translators
+    2. Computes benchmark metrics (F1, ROUGE-L, semantic similarity)
+    3. Optionally evaluates behavioral faithfulness
+    4. Optionally runs AI safety oversight
+    5. Optionally writes a markdown report
+
+    Args:
+        test_records: List of DatasetRecord objects to evaluate.
+        tensors: Dictionary of captured tensor data.
+        translators: Dictionary mapping method names to translator instances.
+        embed_model: Model for semantic similarity.
+        embed_tokenizer: Tokenizer for embed_model.
+        handoff_engine: Optional AgentHandoffEngine for faithfulness eval.
+        oversight_monitor: Optional OversightMonitor for safety eval.
+        report_md_path: Optional path to write markdown report.
+
+    Returns:
+        Dictionary with all evaluation results including translators, faithfulness,
+        oversight_metrics, and sample_examples.
+
+    Example:
+        >>> result = evaluate_benchmark(test_records, tensors, translators, model, tokenizer)
+        >>> write_report(result["report_md_path"])
+    """
     translator_metrics: list[TranslatorBenchmarkMetrics] = []
     projector_translations: dict[str, str] = {}
     sample_examples: list[dict[str, Any]] = []
@@ -375,6 +530,14 @@ def evaluate_benchmark(
 
 
 def _render_markdown_report(payload: dict[str, Any]) -> str:
+    """Render evaluation results as a markdown report.
+
+    Args:
+        payload: Dictionary with evaluation metrics.
+
+    Returns:
+        Markdown-formatted report string.
+    """
     lines = [
         "# Neuralese-to-English Held-Out Evaluation Report",
         "",

@@ -40,7 +40,24 @@ _CALIBRATION_CORPUS: tuple[str, ...] = (
 
 
 class TrainConfig(BaseModel):
-    """Hyperparameters for two-stage Tuned-Lens + frozen-decoder training."""
+    """Hyperparameters for two-stage Tuned-Lens + frozen-decoder training.
+
+    Attributes:
+        epochs: Number of training epochs (default: 3).
+        batch_size: Training batch size (default: 4).
+        grad_accum_steps: Gradient accumulation steps (default: 4).
+        tuned_stage1_steps: Stage 1 Tuned-Lens training steps (default: 150).
+        tuned_stage1_batch: Stage 1 batch size (default: 256).
+        tuned_stage1_lr: Stage 1 learning rate (default: 1e-3).
+        tuned_stage2_lr: Stage 2 fine-tuning learning rate (default: 2e-5).
+        residual_lr: Residual refinement learning rate (default: 1e-4).
+        weight_decay: Weight decay for optimizer (default: 0.05).
+        warmup_ratio: Warmup ratio for LR scheduler (default: 0.1).
+        max_grad_norm: Maximum gradient norm for clipping (default: 1.0).
+        use_both_spaces: Whether to use both hidden_layer and soft_embed (default: True).
+        capture_layer: Layer index for capture (default: 27).
+        seed: Random seed for reproducibility (default: 42).
+    """
 
     epochs: int = 3
     batch_size: int = 4
@@ -110,6 +127,15 @@ class _NeuralesePairDataset(Dataset[_PairItem]):
 
 
 def _collate_batch(batch: list[_PairItem], pad_token_id: int) -> dict[str, torch.Tensor]:
+    """Collate a batch of _PairItem objects into padded tensors.
+
+    Args:
+        batch: List of _PairItem objects.
+        pad_token_id: Token ID for padding.
+
+    Returns:
+        Dictionary with padded tensors for vectors, masks, and targets.
+    """
     max_k = max(item.vectors.shape[0] for item in batch)
     dim = batch[0].vectors.shape[1]
     max_t = max(item.target_ids.shape[0] for item in batch)
@@ -146,7 +172,24 @@ def collect_tuned_lens_pairs(
     capture_layer: int = 27,
     max_tokens: int = 12000,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Collect paired `(layer-K hidden state, final-layer hidden state)` tokens from subject LLM."""
+    """Collect paired (layer-K hidden state, final-layer hidden state) tokens from subject LLM.
+
+    This is used for Stage 1 Tuned-Lens training to learn the projection from
+    capture layer to final layer.
+
+    Args:
+        subject_model: The subject language model.
+        subject_tokenizer: Tokenizer for the subject model.
+        texts: List of texts to process.
+        capture_layer: Layer index to capture from (default: 27).
+        max_tokens: Maximum total tokens to collect (default: 12000).
+
+    Returns:
+        Tuple of (hidden_states, final_states) tensors.
+
+    Example:
+        >>> h_src, h_final = collect_tuned_lens_pairs(model, tokenizer, ["Hello world"])
+    """
     subj_device = next(subject_model.parameters()).device
     h_src_chunks: list[torch.Tensor] = []
     h_fin_chunks: list[torch.Tensor] = []
@@ -181,7 +224,20 @@ def _fit_tuned_lens_stage1(
     h_final: torch.Tensor,
     cfg: TrainConfig,
 ) -> dict[str, float]:
-    """Train the Tuned-Lens residual adapter to map layer-K hidden states to final-layer space."""
+    """Train the Tuned-Lens residual adapter to map layer-K hidden states to final-layer space.
+
+    Stage 1 training optimizes the Tuned-Lens adapter to minimize cosine distance
+    between projected and target hidden states.
+
+    Args:
+        projector: The NeuraleseProjector to train.
+        h_src: Source hidden states from capture layer.
+        h_final: Target final-layer hidden states.
+        cfg: Training configuration.
+
+    Returns:
+        Dictionary with training metrics (cosine before/after, pairs count).
+    """
     device = projector.tuned_down.weight.device
     dtype = projector.tuned_down.weight.dtype
 
@@ -262,6 +318,22 @@ def _compute_batch_loss(
     device: torch.device,
     dtype: torch.dtype,
 ) -> torch.Tensor:
+    """Compute the training loss for a batch.
+
+    Uses cross-entropy loss with the target text shifted by prefix+projection+suffix.
+
+    Args:
+        decoder_model: The frozen decoder model.
+        projector: The NeuraleseProjector for Stage 2.
+        prefix_ids: Token IDs for the prompt prefix.
+        suffix_ids: Token IDs for the response suffix.
+        batch: Batch dictionary with vectors, masks, and targets.
+        device: Device for tensor computations.
+        dtype: Data type for computations.
+
+    Returns:
+        Loss tensor.
+    """
     bsz = batch["vectors"].shape[0]
     embed_layer = decoder_model.get_input_embeddings()
 
@@ -309,6 +381,20 @@ def _eval_loader(
     device: torch.device,
     dtype: torch.dtype,
 ) -> float:
+    """Evaluate the loss on a validation loader.
+
+    Args:
+        decoder_model: The frozen decoder model.
+        projector: The NeuraleseProjector.
+        prefix_ids: Token IDs for the prompt prefix.
+        suffix_ids: Token IDs for the response suffix.
+        val_loader: Validation data loader.
+        device: Device for tensor computations.
+        dtype: Data type for computations.
+
+    Returns:
+        Mean validation loss.
+    """
     projector.eval()
     total = 0.0
     steps = 0
@@ -334,7 +420,31 @@ def train_projector(
     subject_tokenizer: Any | None = None,
     log_fn: Any | None = None,
 ) -> tuple[NeuraleseProjector, Any, dict[str, Any]]:
-    """Stage 1 Tuned-Lens Barycentric alignment + Stage 2 frozen-decoder residual training."""
+    """Stage 1 Tuned-Lens Barycentric alignment + Stage 2 frozen-decoder residual training.
+
+    Training pipeline:
+    1. (Optional) Stage 1: Train Tuned-Lens adapter using layer-K vs final-layer pairs
+    2. Stage 2: Train residual refinement via cross-entropy on decoder
+
+    Args:
+        decoder_model: The target decoder model (frozen during Stage 2).
+        tokenizer: Tokenizer for the decoder model.
+        records: List of DatasetRecord objects with ground truth.
+        tensors: Dictionary of captured tensor data.
+        output_dir: Directory to save checkpoints.
+        projector_config: Optional ProjectorConfig (uses defaults if not provided).
+        train_config: Optional TrainConfig (uses defaults if not provided).
+        subject_model: Optional subject model for Stage 1 bridge attachment.
+        subject_tokenizer: Optional tokenizer for subject model.
+        log_fn: Optional callback for logging (receives stats dict each epoch).
+
+    Returns:
+        Tuple of (trained NeuraleseProjector, final decoder model, training summary).
+
+    Example:
+        >>> projector, model, summary = train_projector(decoder, tokenizer, records, tensors, "checkpoints/my_model")
+        >>> print(f"Best val loss: {summary['best_val_loss']}")
+    """
     cfg = train_config or TrainConfig()
     torch.manual_seed(cfg.seed)
     random.seed(cfg.seed)

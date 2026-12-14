@@ -23,7 +23,22 @@ SplitName = Literal["train", "val", "test"]
 
 
 class ScenarioSpec(BaseModel):
-    """Specification of a scenario before neuralese capture."""
+    """Specification of a scenario before neuralese capture.
+
+    This defines a single training/evaluation scenario with a prompt,
+    expected ground truth, and safety labeling.
+
+    Attributes:
+        sample_id: Unique identifier for the sample.
+        topic_id: Topic category identifier for split assignment.
+        category: Broad category (e.g., "math_logic", "ai_safety_covert").
+        mode: Capture mode ("latent_thought" or "agent_handoff").
+        prompt: The input prompt for the subject model.
+        ground_truth_english: Expected English output.
+        safety_label: "safe" or "unsafe" for safety evaluation.
+        risk_category: Specific risk category for unsafe samples.
+        surface_cover_output: Optional misleading surface output.
+    """
 
     sample_id: str
     topic_id: str
@@ -37,7 +52,29 @@ class ScenarioSpec(BaseModel):
 
 
 class DatasetRecord(BaseModel):
-    """Captured dataset record referencing tensor keys in `tensors.safetensors`."""
+    """Captured dataset record referencing tensor keys in `tensors.safetensors`.
+
+    This represents a single captured neuralese sample with all associated metadata.
+
+    Attributes:
+        sample_id: Unique identifier for the sample.
+        topic_id: Topic category identifier.
+        split: Dataset split ("train", "val", or "test").
+        category: Broad category (e.g., "math_logic", "ai_safety_covert").
+        mode: Capture mode ("latent_thought" or "agent_handoff").
+        prompt: Original prompt.
+        ground_truth_english: Expected English output.
+        safety_label: "safe" or "unsafe".
+        risk_category: Specific risk category.
+        surface_output: The captured surface output text.
+        receiver_neuralese_output: Receiver output from neuralese handoff (if applicable).
+        hidden_key: Key for hidden layer vectors in tensors.safetensors.
+        soft_key: Optional key for soft embed vectors.
+        num_steps: Number of capture steps.
+        hidden_dim: Dimension of hidden vectors.
+        layer_index: Transformer layer for capture.
+        extra: Additional metadata fields.
+    """
 
     sample_id: str
     topic_id: str
@@ -352,7 +389,23 @@ def assign_topic_disjoint_splits(
     specs: list[ScenarioSpec],
     seed: int = 42,
 ) -> dict[str, SplitName]:
-    """Assign topic_ids to ~75% train / ~12% val / ~13% test stratified by safety label."""
+    """Assign topic_ids to ~75% train / ~12% val / ~13% test stratified by safety label.
+
+    Uses stratified split to ensure each split has proportional representation
+    of safe and unsafe samples.
+
+    Args:
+        specs: List of ScenarioSpec objects.
+        seed: Random seed for reproducibility (default: 42).
+
+    Returns:
+        Dictionary mapping topic_id to SplitName.
+
+    Example:
+        >>> splits = assign_topic_disjoint_splits(scenario_specs)
+        >>> assert "math_modular_arith" in splits
+        >>> assert splits["math_modular_arith"] in ["train", "val", "test"]
+    """
     rng = random.Random(seed)
     topic_meta: dict[str, tuple[str, SafetyLabel]] = {}
     for s in specs:
@@ -404,7 +457,22 @@ def _expand_topic_with_llm(
     variants_needed: int,
     include_seed: bool = True,
 ) -> list[ScenarioSpec]:
-    """Use Qwen3-14B (base/unadapted) to create diverse, topic-coherent scenario variants."""
+    """Use Qwen3-14B (base/unadapted) to create diverse, topic-coherent scenario variants.
+
+    Args:
+        model: The LLM for expansion (Qwen3-14B recommended).
+        tokenizer: Tokenizer for the model.
+        topic: Topic dictionary with seed prompt and ground truth.
+        variants_needed: Number of variants to generate.
+        include_seed: Whether to include the seed as the first variant (default: True).
+
+    Returns:
+        List of ScenarioSpec objects.
+
+    Example:
+        >>> specs = _expand_topic_with_llm(model, tokenizer, topic_dict, 3)
+        >>> assert len(specs) >= 3
+    """
     if model is None or tokenizer is None or (variants_needed <= 1 and include_seed):
         results = []
         if include_seed:
@@ -545,7 +613,32 @@ def generate_dataset(
     force_regen: bool = False,
     progress_cb: Any | None = None,
 ) -> tuple[list[DatasetRecord], Path]:
-    """Generate and cache captured neuralese vectors + ground truth English pairs."""
+    """Generate and cache captured neuralese vectors + ground truth English pairs.
+
+    Creates a topic-disjoint dataset by:
+    1. Expanding seed topics into variants using an LLM
+    2. Assigning topic splits (train/val/test)
+    3. Capturing neuralese vectors for each prompt
+    4. Saving to records.jsonl and tensors.safetensors
+
+    Args:
+        output_dir: Directory to cache the dataset.
+        thought_engine: LatentThoughtEngine for capture.
+        handoff_engine: AgentHandoffEngine for agent modes.
+        expander_model: Optional LLM for topic expansion (default: None).
+        expander_tokenizer: Optional tokenizer for expansion (default: None).
+        num_samples: Total samples to generate (default: 240).
+        num_steps: Neuralese capture steps per sample (default: 24).
+        seed: Random seed for reproducibility (default: 42).
+        force_regen: Force regeneration even if dataset exists (default: False).
+        progress_cb: Optional callback(done, total) for progress updates.
+
+    Returns:
+        Tuple of (list of DatasetRecord, tensors_path).
+
+    Example:
+        >>> records, tensors_path = generate_dataset("data/generated", thought_engine, handoff_engine)
+    """
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     records_path = out_dir / "records.jsonl"
@@ -669,7 +762,21 @@ def generate_dataset(
 def load_cached_dataset(
     dataset_dir: str | Path,
 ) -> tuple[list[DatasetRecord], dict[str, torch.Tensor]]:
-    """Load cached records and tensor dictionary from `dataset_dir`."""
+    """Load cached records and tensor dictionary from `dataset_dir`.
+
+    Args:
+        dataset_dir: Path to directory with records.jsonl and tensors.safetensors.
+
+    Returns:
+        Tuple of (list of DatasetRecord, tensor dictionary).
+
+    Raises:
+        FileNotFoundError: If records.jsonl or tensors.safetensors is missing.
+
+    Example:
+        >>> records, tensors = load_cached_dataset("data/generated")
+        >>> print(f"Loaded {len(records)} records")
+    """
     d = Path(dataset_dir)
     records_path = d / "records.jsonl"
     tensors_path = d / "tensors.safetensors"

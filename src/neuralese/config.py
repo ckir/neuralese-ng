@@ -11,7 +11,21 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class ModelConfig(BaseSettings):
-    """Model and hardware placement settings."""
+    """Model and hardware placement settings.
+
+    Configuration for the subject model (captures neuralese) and translator model
+    (decodes neuralese to English). Values can be overridden via NEURALESE_* environment
+    variables.
+
+    Attributes:
+        subject_model: HuggingFace model identifier for the subject (capture) model.
+        translator_model: HuggingFace model identifier for the translator (decode) model.
+        subject_device: Device for the subject model (e.g., "cuda:0").
+        translator_device: Device for the translator model (e.g., "cuda:1").
+        capture_layer: Transformer layer index for latent state extraction.
+        patchscopes_target_layer: Layer for patchscopes injection.
+        dtype: Default floating-point precision (e.g., "bfloat16", "float16").
+    """
 
     model_config = SettingsConfigDict(env_prefix="NEURALESE_", extra="ignore")
 
@@ -25,7 +39,19 @@ class ModelConfig(BaseSettings):
 
 
 class RemoteConfig(BaseSettings):
-    """Remote vast.ai GPU box SSH/rsync configuration."""
+    """Remote vast.ai GPU box SSH/rsync configuration.
+
+    Configuration for remote execution environment. Values can be overridden
+    via NEURALESE_REMOTE_* environment variables.
+
+    Attributes:
+        host: SSH hostname or IP address of the remote GPU box.
+        port: SSH port number.
+        user: SSH username.
+        ssh_key: Path to the SSH private key file.
+        remote_dir: Remote working directory path.
+        remote_venv: Path to the virtual environment on the remote box.
+    """
 
     model_config = SettingsConfigDict(env_prefix="NEURALESE_REMOTE_", extra="ignore")
 
@@ -38,7 +64,19 @@ class RemoteConfig(BaseSettings):
 
 
 class ProjectorConfig(BaseSettings):
-    """Cross-model continuous neuralese projector architecture settings."""
+    """Cross-model continuous neuralese projector architecture settings.
+
+    Configuration for the NeuraleseProjector which maps vectors between model spaces.
+    Can be customized via NEURALESE_PROJECTOR_* environment variables.
+
+    Attributes:
+        src_dim: Source embedding dimension (typically subject model hidden size).
+        dst_dim: Target embedding dimension (typically translator model hidden size).
+        hidden_dim: Intermediate projection dimension.
+        num_spaces: Number of vector spaces (0=hidden_layer, 1=soft_embed).
+        dropout: Dropout probability in residual refinement layers.
+        default_init_scale: Default initialization scale for weights.
+    """
 
     model_config = SettingsConfigDict(env_prefix="NEURALESE_PROJECTOR_", extra="ignore")
 
@@ -58,7 +96,21 @@ ID_TO_SPACE: dict[int, str] = {v: k for k, v in SPACE_TO_ID.items()}
 
 
 def resolve_torch_dtype(name: str) -> torch.dtype:
-    """Resolve a string dtype name into a torch.dtype."""
+    """Resolve a string dtype name into a torch.dtype.
+
+    Args:
+        name: String name of the dtype (e.g., "bfloat16", "float16", "fp32").
+
+    Returns:
+        The corresponding torch.dtype object.
+
+    Raises:
+        ValueError: If the dtype name is not supported.
+
+    Example:
+        >>> resolve_torch_dtype("bfloat16")
+        torch.bfloat16
+    """
     normalized = name.strip().lower()
     mapping = {
         "bf16": torch.bfloat16,
@@ -74,7 +126,22 @@ def resolve_torch_dtype(name: str) -> torch.dtype:
 
 
 def from_pretrained_kwargs(loader_fn: Any, dtype: torch.dtype, **extra: Any) -> dict[str, Any]:
-    """Build compatible kwargs for transformers `from_pretrained` across versions."""
+    """Build compatible kwargs for transformers `from_pretrained` across versions.
+
+    Handles differences between transformers versions that use `dtype` vs `torch_dtype`.
+
+    Args:
+        loader_fn: The from_pretrained function to inspect.
+        dtype: The desired torch dtype.
+        **extra: Additional keyword arguments to include.
+
+    Returns:
+        Dictionary of kwargs compatible with the loader function.
+
+    Example:
+        >>> kwargs = from_pretrained_kwargs(AutoModelForCausalLM.from_pretrained, torch.bfloat16)
+        >>> model = AutoModelForCausalLM.from_pretrained("Qwen/Qwen3-8B", **kwargs)
+    """
     kwargs: dict[str, Any] = dict(extra)
     params: Mapping[str, inspect.Parameter]
     try:
@@ -95,7 +162,20 @@ def apply_chat_template_no_think(
     messages: list[dict[str, str]],
     add_generation_prompt: bool = True,
 ) -> str:
-    """Apply chat template with Qwen3 thinking tags disabled when supported."""
+    """Apply chat template with Qwen3 thinking tags disabled when supported.
+
+    Args:
+        tokenizer: A HuggingFace tokenizer instance.
+        messages: List of message dicts with "role" and "content" keys.
+        add_generation_prompt: Whether to add a generation prompt (default: True).
+
+    Returns:
+        The formatted string with chat template applied.
+
+    Example:
+        >>> formatted = apply_chat_template_no_think(tokenizer, messages)
+        >>> # formatted has thinking tags disabled for Qwen3 models
+    """
     kwargs: dict[str, Any] = {
         "tokenize": False,
         "add_generation_prompt": add_generation_prompt,
@@ -117,5 +197,17 @@ def apply_chat_template_no_think(
 
 
 def batch_to_device(enc: Any, device: torch.device | str) -> dict[str, torch.Tensor]:
-    """Move a BatchEncoding or dict of tensors to `device` safely."""
+    """Move a BatchEncoding or dict of tensors to `device` safely.
+
+    Args:
+        enc: A BatchEncoding object or dict of tensors.
+        device: Target device (e.g., "cuda:0", torch.device).
+
+    Returns:
+        Dictionary with tensors moved to the specified device.
+
+    Example:
+        >>> enc = tokenizer(["hello", "world"], return_tensors="pt")
+        >>> enc_dev = batch_to_device(enc, "cuda:0")
+    """
     return {k: (v.to(device) if isinstance(v, torch.Tensor) else v) for k, v in enc.items()}

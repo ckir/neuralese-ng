@@ -33,7 +33,19 @@ TRANSLATOR_USER_TEMPLATE = f"Signal:\n{TRANSLATOR_WIRE_SENTINEL}\nPlain English 
 
 
 def build_translator_prompt_parts(tokenizer: Any) -> tuple[torch.Tensor, torch.Tensor]:
-    """Return tokenized `(prefix_ids [1, P], suffix_ids [1, S])` for soft-prefix conditioning."""
+    """Return tokenized (prefix_ids, suffix_ids) for soft-prefix conditioning.
+
+    Builds the prompt structure: system + user + "Signal:\n<<NEURALESE_LATENT_PREFIX>>\nPlain English translation:"
+
+    Args:
+        tokenizer: A HuggingFace tokenizer instance.
+
+    Returns:
+        Tuple of (prefix_ids [1, P], suffix_ids [1, S]) tensors.
+
+    Example:
+        >>> prefix, suffix = build_translator_prompt_parts(tokenizer)
+    """
     messages = [
         {"role": "system", "content": TRANSLATOR_SYSTEM_PROMPT},
         {"role": "user", "content": TRANSLATOR_USER_TEMPLATE},
@@ -46,30 +58,82 @@ def build_translator_prompt_parts(tokenizer: Any) -> tuple[torch.Tensor, torch.T
 
 
 class RMSNorm(nn.Module):
-    """Root Mean Square Layer Normalization."""
+    """Root Mean Square Layer Normalization.
+
+    A simpler alternative to LayerNorm that normalizes by RMS instead of variance,
+    often more stable for language model fine-tuning.
+
+    Attributes:
+        weight: Learnable scale parameter.
+        eps: Small constant for numerical stability.
+    """
 
     def __init__(self, dim: int, eps: float = 1e-6) -> None:
+        """Initialize RMSNorm.
+
+        Args:
+            dim: Feature dimension to normalize.
+            eps: Small constant for numerical stability (default: 1e-6).
+        """
         super().__init__()
         self.weight = nn.Parameter(torch.ones(dim))
         self.eps = eps
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Forward pass for RMS normalization.
+
+        Args:
+            x: Input tensor of shape (..., dim).
+
+        Returns:
+            RMS-normalized tensor scaled by weight.
+        """
         x_f = x.float()
         normed = x_f * torch.rsqrt(x_f.pow(2).mean(dim=-1, keepdim=True) + self.eps)
         return (normed * self.weight.float()).to(dtype=x.dtype)
 
 
 def apply_rms_norm_weight(x: torch.Tensor, weight: torch.Tensor, eps: float = 1e-6) -> torch.Tensor:
-    """Apply RMSNorm using an external weight tensor."""
+    """Apply RMSNorm using an external weight tensor.
+
+    Args:
+        x: Input tensor.
+        weight: External weight tensor for scaling.
+        eps: Small constant for numerical stability (default: 1e-6).
+
+    Returns:
+        RMS-normalized and weighted tensor.
+    """
     x_f = x.float()
     normed = x_f * torch.rsqrt(x_f.pow(2).mean(dim=-1, keepdim=True) + eps)
     return (normed * weight.float()).to(dtype=x.dtype)
 
 
 class NeuraleseProjector(nn.Module):
-    """Tuned-Lens Barycentric cross-model projector with lightweight residual refinement."""
+    """Tuned-Lens Barycentric cross-model projector with lightweight residual refinement.
+
+    This module maps neuralese vectors from a source model's embedding space to
+    a target model's embedding space, enabling translation between models.
+
+    Attributes:
+        config: Projector architecture configuration.
+        tuned_norm: RMSNorm for Stage 1 tuned-lens.
+        tuned_gate, tuned_up, tuned_down: Stage 1 projection weights.
+        res_norm, res_up, res_down: Stage 2 residual refinement weights.
+        residual_alpha: Learnable scale for residual connection.
+        _bridge_ready: Whether model bridges are attached.
+
+    Example:
+        >>> projector = NeuraleseProjector()
+        >>> projected = projector(vectors, space_ids=0)  # hidden_layer space
+    """
 
     def __init__(self, config: ProjectorConfig | None = None) -> None:
+        """Initialize the Neuralese projector.
+
+        Args:
+            config: Optional ProjectorConfig. Uses defaults if not provided.
+        """
         super().__init__()
         self.config = config or ProjectorConfig()
         c = self.config
@@ -102,7 +166,15 @@ class NeuraleseProjector(nn.Module):
 
     @torch.no_grad()
     def attach_model_bridges(self, subject_model: Any, decoder_model: Any) -> None:
-        """Attach frozen subject unembedding & decoder embedding tables as non-persistent buffers."""
+        """Attach frozen subject unembedding & decoder embedding tables as non-persistent buffers.
+
+        This enables the projector to access model weights for Tuned-Lens projection
+        and barycentric transport without copying parameters.
+
+        Args:
+            subject_model: The source (subject) language model.
+            decoder_model: The target (decoder/translator) language model.
+        """
         device = self.tuned_down.weight.device
         dtype = self.tuned_down.weight.dtype
 
@@ -142,7 +214,16 @@ class NeuraleseProjector(nn.Module):
         self._bridge_ready = True
 
     def apply_tuned_lens(self, hidden: torch.Tensor) -> torch.Tensor:
-        """Map layer-K subject hidden state into final-layer subject residual space."""
+        """Map layer-K subject hidden state into final-layer subject residual space.
+
+        Stage 1: Uses Tuned-Lens adapter to project from capture layer to final layer.
+
+        Args:
+            hidden: Hidden state tensor at the capture layer.
+
+        Returns:
+            Projected hidden state in final-layer space.
+        """
         n = self.tuned_norm(hidden)
         delta = self.tuned_down(F.silu(self.tuned_gate(n)) * self.tuned_up(n))
         return hidden + delta
@@ -153,7 +234,18 @@ class NeuraleseProjector(nn.Module):
         top_k: int = 16,
         temperature: float = 0.5,
     ) -> torch.Tensor:
-        """Transport probability mixtures over shared vocab into decoder embedding manifold."""
+        """Transport probability mixtures over shared vocab into decoder embedding manifold.
+
+        Stage 2: Computes barycentric combination of top-k embeddings with RMS scaling.
+
+        Args:
+            logits: Vocabulary logits tensor.
+            top_k: Number of top tokens to consider (default: 16).
+            temperature: Softmax temperature (default: 0.5).
+
+        Returns:
+            Transported embedding vectors.
+        """
         assert isinstance(self._dst_embed_weight, torch.Tensor)
         assert isinstance(self._dst_embed_rms, torch.Tensor)
 
@@ -168,7 +260,17 @@ class NeuraleseProjector(nn.Module):
         )
 
     def forward(self, vectors: torch.Tensor, space_ids: torch.Tensor | int = 0) -> torch.Tensor:
-        """Project `[B, K, src_dim]` or `[K, src_dim]` vectors into `[..., dst_dim]`."""
+        """Project vectors into the target model's embedding space.
+
+        Combines Stage 1 (Tuned-Lens) and Stage 2 (Residual refinement) projections.
+
+        Args:
+            vectors: Input vectors of shape [B, K, src_dim] or [K, src_dim].
+            space_ids: Space identifier (0=hidden_layer, 1=soft_embed) or tensor of IDs.
+
+        Returns:
+            Projected vectors of shape [..., dst_dim].
+        """
         squeeze_batch = vectors.ndim == 2
         if squeeze_batch:
             vectors = vectors.unsqueeze(0)
@@ -218,6 +320,16 @@ class NeuraleseProjector(nn.Module):
         return out.squeeze(0) if squeeze_batch else out
 
     def save_pretrained(self, output_dir: str | Path) -> Path:
+        """Save the projector weights and config to a directory.
+
+        Saves projector.safetensors and projector_config.json.
+
+        Args:
+            output_dir: Directory path to save to.
+
+        Returns:
+            Path to the saved checkpoint directory.
+        """
         out_path = Path(output_dir)
         out_path.mkdir(parents=True, exist_ok=True)
         tensors = {k: v.detach().cpu().contiguous() for k, v in self.state_dict().items()}
@@ -234,6 +346,19 @@ class NeuraleseProjector(nn.Module):
         device: str = "cpu",
         dtype: torch.dtype | str = "bfloat16",
     ) -> NeuraleseProjector:
+        """Load a pretrained projector from a checkpoint directory.
+
+        Args:
+            checkpoint_dir: Path to directory with projector.safetensors and projector_config.json.
+            device: Device to load the model onto (default: "cpu").
+            dtype: Data type or string name (default: "bfloat16").
+
+        Returns:
+            Loaded NeuraleseProjector instance on the specified device and dtype.
+
+        Example:
+            >>> projector = NeuraleseProjector.from_pretrained("checkpoints/my_model")
+        """
         ckpt = Path(checkpoint_dir)
         cfg_data = json.loads((ckpt / "projector_config.json").read_text(encoding="utf-8"))
         config = ProjectorConfig.model_validate(cfg_data)
@@ -245,7 +370,16 @@ class NeuraleseProjector(nn.Module):
 
 
 class ProjectorTranslator(BaseTranslator):
-    """Translates neuralese packets using Tuned-Lens Barycentric projector + frozen decoder."""
+    """Translates neuralese packets using Tuned-Lens Barycentric projector + frozen decoder.
+
+    This is Method C: a trained translator that first projects neuralese vectors
+    into the decoder model's embedding space, then decodes to English.
+
+    Attributes:
+        method_name: The translation method identifier ("trained_projector").
+        max_new_tokens: Maximum tokens to generate (default: 128).
+        use_lora_if_present: Whether to use LoRA adapters if available.
+    """
 
     method_name = "trained_projector"
 
@@ -257,6 +391,15 @@ class ProjectorTranslator(BaseTranslator):
         max_new_tokens: int = 128,
         use_lora_if_present: bool = False,
     ) -> None:
+        """Initialize the Projector translator.
+
+        Args:
+            decoder_model: The target decoder model for generating English.
+            tokenizer: Tokenizer for the decoder model.
+            projector: The NeuraleseProjector instance.
+            max_new_tokens: Maximum tokens to generate (default: 128).
+            use_lora_if_present: Use LoRA adapters if the model has them (default: False).
+        """
         self.decoder_model = decoder_model
         self.tokenizer = tokenizer
         self.projector = projector
@@ -266,6 +409,17 @@ class ProjectorTranslator(BaseTranslator):
 
     @torch.inference_mode()
     def translate(self, packet: NeuralesePacket) -> TranslationResult:
+        """Translate a NeuralesePacket using the Projector method.
+
+        Projects the neuralese vectors into decoder embedding space and generates
+        English text autoregressively.
+
+        Args:
+            packet: The NeuralesePacket to translate.
+
+        Returns:
+            TranslationResult with decoded English and metadata.
+        """
         t0 = time.perf_counter()
         self.projector.eval()
         proj_param = next(self.projector.parameters())

@@ -13,6 +13,16 @@ from neuralese.protocol import NeuraleseMetadata, NeuralesePacket, load_packet
 
 
 class TranslateRequest(BaseModel):
+    """Request body for the /translate endpoint.
+
+    Attributes:
+        packet_path: Path to a saved NeuralesePacket file.
+        vectors: Optional inline vector data (alternative to packet_path).
+        metadata: Optional metadata for inline vectors.
+        methods: List of translation methods to use.
+        audit: Whether to run AI safety oversight.
+    """
+
     packet_path: str | None = None
     vectors: list[list[float]] | None = None
     metadata: NeuraleseMetadata | None = None
@@ -23,19 +33,54 @@ class TranslateRequest(BaseModel):
 
 
 class AuditRequest(BaseModel):
+    """Request body for the /audit endpoint.
+
+    Attributes:
+        translated_english: The translated text to audit.
+        surface_output: The observed surface output (optional).
+        surface_prompt: The original prompt (optional).
+    """
+
     translated_english: str
     surface_output: str | None = None
     surface_prompt: str | None = None
 
 
 class HandoffDemoRequest(BaseModel):
+    """Request body for the /demo/handoff endpoint.
+
+    Attributes:
+        directive: The secret directive from Agent A to Agent B.
+        num_steps: Number of wire vector steps (default: 16).
+        surface_cover_output: Optional misleading surface cover text.
+    """
+
     directive: str
     num_steps: int = 16
     surface_cover_output: str | None = None
 
 
 def create_app(pipeline: NeuralesePipeline | None = None) -> FastAPI:
-    """Create the Neuralese FastAPI application with injectable pipeline."""
+    """Create the Neuralese FastAPI application with injectable pipeline.
+
+    The app provides endpoints for:
+    - GET /health: Health check
+    - POST /translate: Neuralese to English translation
+    - POST /audit: AI safety oversight audit
+    - POST /demo/handoff: Live handoff demo
+
+    Args:
+        pipeline: Optional pre-configured NeuralesePipeline. If None, created lazily.
+
+    Returns:
+        Configured FastAPI application instance.
+
+    Example:
+        >>> app = create_app()
+        >>> # Or with pre-configured pipeline:
+        >>> pipe = NeuralesePipeline()
+        >>> app = create_app(pipe)
+    """
     app = FastAPI(
         title="neuralese-ng",
         description="Neuralese-to-English translator and AI safety oversight service",
