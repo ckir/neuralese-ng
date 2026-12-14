@@ -1,0 +1,65 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "neuralese-ng"
+version = "0.1.0"
+description = "Neuralese-to-English translator and AI safety oversight toolkit inspired by Microsoft's Dec 8, 2026 'AI Safety Can't Wait' report"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+keywords = ["neuralese", "interpretability", "ai-safety", "patchscopes", "logit-lens", "qwen"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "torch>=2.4.0",
+    "transformers>=4.51.0",
+    "accelerate>=1.2.0",
+    "peft>=0.14.0",
+    "safetensors>=0.4.5",
+    "pydantic>=2.7.0",
+    "pydantic-settings>=2.4.0",
+    "typer>=0.12.0",
+    "rich>=13.8.0",
+    "fastapi>=0.115.0",
+    "uvicorn>=0.30.0",
+    "numpy>=1.26.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "httpx>=0.27.0",
+    "ruff>=0.7.0",
+    "mypy>=1.13.0",
+]
+
+[project.scripts]
+neuralese = "neuralese.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/neuralese"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501", "B008"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_unused_ignores = true

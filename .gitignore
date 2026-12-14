@@ -221,3 +221,15 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Neuralese artifacts & weights
+.venv/
+checkpoints/
+artifacts/
+data/generated/
+.hf_home/
+*.safetensors
+*.pt
+*.pth
+*.bin
+

@@ -1,0 +1,33 @@
+{
+  "train_samples": 352,
+  "val_samples": 24,
+  "stage1_alignment": {
+    "tuned_lens_cosine_before": 0.1488,
+    "tuned_lens_cosine_after": 0.5432,
+    "tuned_lens_pairs": 9081
+  },
+  "best_val_loss": 5.5117,
+  "history": [
+    {
+      "epoch": 0,
+      "train_loss": 5.9354,
+      "val_loss": 5.9354
+    },
+    {
+      "epoch": 1,
+      "train_loss": 5.9308,
+      "val_loss": 5.9014
+    },
+    {
+      "epoch": 2,
+      "train_loss": 5.7847,
+      "val_loss": 5.6283
+    },
+    {
+      "epoch": 3,
+      "train_loss": 5.5692,
+      "val_loss": 5.5117
+    }
+  ],
+  "checkpoint_dir": "checkpoints/default"
+}

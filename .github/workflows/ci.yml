@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv venv --python 3.12 .venv
+
+      - name: Install CPU PyTorch and dev dependencies
+        run: |
+          uv pip install --python .venv/bin/python --index-url https://download.pytorch.org/whl/cpu torch
+          uv pip install --python .venv/bin/python pytest httpx pydantic pydantic-settings typer rich fastapi uvicorn numpy safetensors transformers peft accelerate ruff mypy
+          uv pip install --python .venv/bin/python --no-deps -e .
+
+      - name: Lint with ruff
+        run: .venv/bin/ruff check src tests scripts
+
+      - name: Check formatting with ruff
+        run: .venv/bin/ruff format --check src tests scripts
+
+      - name: Typecheck with mypy
+        run: .venv/bin/mypy src/neuralese scripts
+
+      - name: Run unit tests
+        run: .venv/bin/pytest -q
