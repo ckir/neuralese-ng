@@ -59,7 +59,8 @@ jobs:
       - name: Smoke-test built wheel installation
         run: |
           uv venv --python 3.12 /tmp/wheel-smoke
-          uv pip install --python /tmp/wheel-smoke/bin/python --no-deps dist/*.whl
+          uv pip install --python /tmp/wheel-smoke/bin/python --index-url https://download.pytorch.org/whl/cpu torch
+          uv pip install --python /tmp/wheel-smoke/bin/python dist/*.whl
           /tmp/wheel-smoke/bin/python -c "import neuralese; print(neuralese.__version__)"
           /tmp/wheel-smoke/bin/neuralese --help
 

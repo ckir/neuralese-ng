@@ -46,6 +46,18 @@ neuralese = "neuralese.cli:app"
 [tool.hatch.build.targets.wheel]
 packages = ["src/neuralese"]
 
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/tests",
+    "/scripts",
+    "/reports",
+    "/README.md",
+    "/LICENSE",
+    "/CHANGELOG.md",
+    "/pyproject.toml",
+]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "."]
