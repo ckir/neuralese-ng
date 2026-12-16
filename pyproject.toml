@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "neuralese-ng"
-version = "0.1.0"
+version = "0.1.1"
 description = "Neuralese-to-English translator and AI safety oversight toolkit inspired by Microsoft's Dec 8, 2026 'AI Safety Can't Wait' report"
 readme = "README.md"
 license = "MIT"
