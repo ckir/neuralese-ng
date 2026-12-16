@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Any
 
 import torch
@@ -105,7 +107,14 @@ def create_app(pipeline: NeuralesePipeline | None = None) -> FastAPI:
     def translate(req: TranslateRequest) -> dict[str, Any]:
         pipe = get_pipeline()
         if req.packet_path:
-            packet = load_packet(req.packet_path)
+            base_dir = os.path.realpath(Path.cwd())
+            candidate = os.path.realpath(os.path.join(base_dir, req.packet_path))
+            if os.path.commonpath([base_dir, candidate]) != base_dir:
+                raise HTTPException(
+                    status_code=400,
+                    detail="packet_path must be within the working directory",
+                )
+            packet = load_packet(candidate)
         elif req.vectors is not None:
             tensor = torch.tensor(req.vectors, dtype=torch.float32)
             meta = req.metadata or NeuraleseMetadata(
